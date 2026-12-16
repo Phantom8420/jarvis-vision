@@ -1,163 +1,151 @@
-# JARVIS-Vision
+# JARVIS
 
-A gesture-controlled file interface. Point a webcam at your hand, pinch to grab a
-file icon on screen, drag it onto a folder or the trash zone, and — after a
-safety countdown you can cancel — the real file moves on disk.
+Gesture and voice interface in the browser, based on Volvex AI's "AI interactive interface" demo (see `LICENSE.txt`).
+The earlier Python/OpenCV version is kept at tag `v0.1-python`.
 
-v0.1 is **on-screen only** (a `cv2` window). No AR, no 3D, no WebXR.
 
-Built on:
+Control floating diagrams with your hands through your webcam, and play strings in the air.
+Ask a question out loud and Claude Code draws the answer as a diagram you can grab, throw and pull open.
 
-| piece | role |
-|-------|------|
-| [OpenCV](https://pypi.org/project/opencv-contrib-python/) (`cv2`) | camera capture, drawing, window |
-| [MediaPipe](https://ai.google.dev/edge/mediapipe) **Tasks API** | `HandLandmarker` in `VIDEO` mode — 21-point hand tracking |
-| NumPy | landmark arithmetic |
-| `shutil` / `pathlib` | the real file operations |
+A rough demo from the video, provided as is.
 
-Gesture recognition is **rule-based arithmetic only** — pixel distances and
-per-hand state machines. No classifiers, no training, no gesture libraries.
+New here? Open `GUIDE.pdf` in this folder first: a one page visual guide to starting it and the main gestures.
 
-## Setup
+## What you need
 
-```powershell
-py -3.14 -m venv .venv
-.venv\Scripts\python -m pip install -r requirements.txt
-.venv\Scripts\python scripts\download_model.py
-```
+- Google Chrome, or another Chromium browser (Edge, Brave, Arc).
+- A webcam. A microphone helps (claps and speech), but the keyboard works without one.
+- Node.js 18 or newer. The code needs at least Node 16; it was tested on Node 25.
+  Get it from https://nodejs.org. Nothing else to install: there is no `npm install` step.
+- Only for asking your own questions: Claude Code, installed and signed in.
+  Music mode and the built in diagrams work without it.
+  Questions use your own Claude plan (the small Haiku model).
+- Speaking a question uses Chrome's speech recognition, which needs the internet.
+  Hand tracking runs fully on your computer.
 
-The hand-landmark model (`hand_landmarker.task`, ~7.6 MB) is a build artifact and
-is not committed. `download_model.py` pulls it from the official MediaPipe model
-zoo; the exact URL is also recorded in [`jarvis_vision/config.py`](jarvis_vision/config.py).
+## Install and start
 
-## Run
+### Mac
 
-```powershell
-.venv\Scripts\python jarvis_vision\main.py "C:\path\to\a\folder"
-```
+1. Unzip the file you downloaded. You get a folder called `ai-interactive-interface`.
+2. Open Terminal and go into the folder: type `cd ` (with a space), drag the folder into the Terminal window, press Enter.
+3. Run `./go`
+4. Chrome opens at http://localhost:4817
 
-Each file in the folder becomes a draggable icon; each sub-folder becomes a
-"move here" drop zone, alongside a fixed trash zone. Pinch an icon onto a zone
-and a countdown starts — let it finish to move/quarantine the real file, or
-cancel with an open-palm hold (or `Space`). Pinch the **same icon with both
-hands** and move your hands apart / together to resize it. The folder argument
-is optional — without it you get the hand-tracking / pinch demo with no icons.
-Quit with `q` or `Esc`.
+If macOS says the file cannot be opened, run `chmod +x go` once, then `./go` again.
 
-## Architecture
+### Linux
 
-| module | responsibility |
-|--------|----------------|
-| `main.py` | capture loop, drawing, top-level orchestration |
-| `config.py` | every tunable constant — nothing hardcoded elsewhere |
-| `hand_tracker.py` | MediaPipe Tasks wrapper: frame in → list of hand landmark sets out |
-| `smoothing.py` | EMA smoothing (one instance per tracked landmark, per hand) |
-| `gestures.py` | pinch detection + hysteresis, open-palm cancel, two-hand-pinch span |
-| `icons.py` | `FileIcon` + `DropZone` + `IconManager` — layout, hit-testing, grab/drag/release, two-hand resize |
-| `actions.py` | staged-action queue, pending-HUD, commit / cancel / audit log |
+1. Unzip the file you downloaded.
+2. In a terminal: `cd ai-interactive-interface`
+3. Run `./go` (it needs `curl`, which most systems have).
+4. Chrome or Chromium opens at http://localhost:4817. If nothing opens, open that address yourself.
 
-### Pinch, with hysteresis
+### Windows
 
-`distance(thumb_tip, index_tip)` on **post-smoothing** landmarks drives a
-per-hand state machine:
+1. Unzip the file you downloaded.
+2. Open PowerShell or Command Prompt in the `ai-interactive-interface` folder.
+3. Run `node server.mjs`
+4. Open http://localhost:4817 in Chrome yourself. Keep the window open while you use the app.
 
-```
-IDLE  --(dist < PINCH_ENTER_THRESHOLD_PX)-->  PINCHING
-PINCHING  --(dist > PINCH_EXIT_THRESHOLD_PX)-->  IDLE
-```
+Windows support is written into the code but was not tested on a Windows machine.
 
-The gap between enter (40 px) and exit (55 px) is the anti-flicker margin — the
-state never transitions on a raw distance. See [Tuning](#tuning) for why these
-numbers.
+### Stopping it
 
-### Safety layer
+Mac and Linux: `./go stop`. Windows: press Ctrl+C in the window where it runs.
 
-A drop over a valid zone does **not** touch the filesystem. It stages a
-`PendingAction` with a visible countdown. If you don't cancel (open-palm hold, or
-the spacebar dev fallback) before it hits zero, the action commits:
+Port 4817 taken? Mac and Linux: `PORT=4818 ./go`. Windows PowerShell: `$env:PORT=4818; node server.mjs`. Then use that port in the address.
 
-- `move` → `shutil.move(src, dest_folder / name)`
-- `quarantine` → `shutil.move(src, quarantine / name)` — a soft delete, never
-  `os.remove`
+## Allow camera and microphone
 
-Every commit appends a line to `actions.log`: ISO timestamp, action type, source
-path, destination path.
+The first time, Chrome asks for the camera. Click Allow. The microphone is asked for
+on your first key press or click (it listens for claps). Click Allow there too.
 
-## Tuning
+If you clicked Block by accident: click the icon left of the address bar, set Camera
+and Microphone to Allow, and reload the page.
 
-Every value below lives in [`config.py`](jarvis_vision/config.py) and is changeable
-without touching another file. These are the **final chosen values** for v0.1 and
-why.
+The status line at the bottom of the key legend says `camera on, hands tracking` when it works.
 
-### `EMA_ALPHA = 0.5`  *(raised from 0.4 in M7)*
+## Try this first
 
-`smoothed += alpha * (measurement - smoothed)`, applied per landmark, per hand.
+1. Clap once with both hands in view. Music mode turns on (you see MUSIC). Pressing K does the same.
+2. Pinch thumb and index finger with both hands, pull them apart, and let go. That is a string. Shorter strings play higher.
+3. Swipe one fingertip across the string to pluck it. Press 5 for the heavy metal voice and pluck again.
+4. Press K to go back to diagrams.
+5. Press W. The built in "How this works" diagram appears. Pinch a pane with both hands and pull your hands apart to open it.
+6. Hold Space, ask something like "how does a heat pump work", and let go. Or press T, type it, and press Enter. A diagram arrives in a few seconds.
+7. Pinch one pane and move it. Let go while moving to throw it. Swipe an open hand sideways to clear everything.
+8. Press Shift+S and pick a window to share. Then make an L with thumb and index finger on both hands, like framing a photo, and hold it for a moment. The live window appears inside your frame.
 
-- The **hysteresis gap does the anti-flicker work**, not the EMA — so the filter
-  doesn't need to be heavy. It only has to kill single-frame landmark jitter.
-- At 30 fps, `0.5` reaches 90 % of a step in ~3.3 frames (~110 ms): drag tracks
-  the hand closely, with no rubber-banding you can see.
-- `0.4` was ~150 ms — a touch laggy on quick drags. Above ~`0.6` raw jitter
-  starts to show: the pinch point visibly buzzes when the hand is held still.
+## Gestures
 
-### Pinch: `ENTER = 40 px`, `EXIT = 55 px`  *(15 px gap)*
+Diagram mode:
 
-Thumb-tip ↔ index-tip distance, in pixels, on the **smoothed** landmarks.
+- **Pinch on a pane**: grab and move it. Let go while moving to throw it.
+- **Both hands pinch one pane, pull apart**: open it into its own diagram.
+- **Two pinches on empty space, pushed together**: back. **Pulled apart**: forward.
+- **Open hand swiped sideways across the frame**: clear everything.
+- **Both hands pinch the live window, then move apart or together**: resize it. Throw it out of the frame to hide it.
+- **Two L shapes (thumb and index) held for about half a second**: show the window you armed with Shift+S inside that frame.
+- **Step by step reveal (R on)**: hold a still pinch until the ring fills to show the next pane. A quick pinch on empty space also works.
+- **Clap**: music mode on or off. Works from the camera or the microphone.
 
-- **40 to enter**: at a comfortable arm's length from a 720p webcam the tips are
-  ~35–45 px apart when they touch (finger width + model bias mean the distance
-  never reaches 0). 40 catches a deliberate pinch without demanding a hard press.
-- **55 to exit**: landmark noise on the tips is ~3–6 px RMS at 720p; a 15 px gap
-  is ~3× that, so noise alone can never walk `PINCHING → IDLE`. Releasing takes a
-  deliberate ~1.5 cm finger separation.
-- Asymmetry is the point: easy to grab, hard to drop by accident.
+Music mode:
 
-### Open-palm cancel: `SPREAD_RATIO = 1.5`, `HOLD = 0.3 s`
+- **Two pinches on empty space, pulled apart, released**: a new string. Its length sets the note.
+- **Fingertip across a string**: pluck. Leave the finger resting on the string after a pluck to hold the note.
+- **Pinch on a string**: move it, or throw it.
+- **Open hand swiped sideways**: all strings fly away.
+- **Clap**: back to diagram mode.
 
-Ratio = `(fingertip → wrist) / (wrist → middle-finger MCP)`, required for **all
-five** tips. Scale-invariant, so it works as the hand moves toward/away from the
-camera.
+The mouse works too: pressing the left button is a pinch.
 
-- Open hand: tips sit at 1.6–3.0× the palm length. Fist: 1.0–1.4×. `1.5` is the
-  empty band between, with the **thumb** (smallest open ratio, ~1.6–1.8×) as the
-  limiting finger.
-- `0.3 s` hold stops a passing flat-hand pose — e.g. the moment you release a
-  pinch — from cancelling. You have to mean it.
+## Keys
 
-### Resize: `MIN/MAX = 40 / 240 px`, `MIN_BASELINE = 24 px`
+| Key | What it does |
+|---|---|
+| Space (hold) | speak a question, release to send (diagram mode) |
+| T | type a question, Enter to send, Esc to close |
+| D | demo diagram (how an LLM works) |
+| W | built in "How this works" diagram |
+| C | clear the diagrams (music mode: clear the strings) |
+| B or Backspace | back |
+| F | forward |
+| S | share a window as a live screen, again to stop |
+| Shift+S | arm a window for the frame gesture, again to end it |
+| S (after Shift+S) | show or hide the armed window |
+| R | step by step reveal on or off |
+| Right arrow or Enter | next step in reveal |
+| Left arrow | hide the last step |
+| O | flow pulses on the arrows on or off |
+| U | look: glass or clean |
+| G | glass blur on or off |
+| I | explain layer (labels on hands and gestures) |
+| H | hand skeletons and a debug readout |
+| L | hide or show the key legend |
+| X | record mode: mirrors the stage, for flipping a recording in the edit |
+| K | music mode on or off |
+| P | music mode: a set of eight tuned harp strings |
+| 1 to 7 | music mode: string voice (clean guitar, singing lead, analog synth, doom, metal, lead, dark synth) |
+| V | next string voice |
+| A | music mode: phrase on or off for this voice |
+| Y | string sound: trippy or dry |
+| J | drone on or off |
+| Z | music look: fire, arc, spectrum |
+| N | next interface sound set |
+| M | sound off or on |
 
-- Icon scales by `current span / entry span` between the two pinch points,
-  clamped to 40–240 px.
-- The two points can start anywhere from ~0 to ~110 px apart inside an 80 px
-  icon. Below ~24 px the ratio's denominator is small enough that hand tremor
-  causes large scale swings, so a resize won't start from there.
+## Troubleshooting
 
-### FPS
+- **Camera not found** (status says `camera unavailable`): close other apps that use the camera (Zoom, FaceTime, OBS), check the camera permission in Chrome, reload. On a Mac also check System Settings, Privacy and Security, Camera, and allow Chrome.
+- **Nothing happens on a clap**: press any key once so the microphone starts, and allow it. Keep both hands in view and clap clearly. K always works.
+- **Speech does not work**: press T and type instead. Speech needs Chrome and the internet.
+- **Questions fail**: open a terminal and run `claude`. If it is not found, install Claude Code. If it asks you to sign in, do that. Then ask again. The message on screen tells you which one it is.
+- **It lags**: close other apps and browser tabs, press G to turn the glass blur off, or U for the clean look.
+- **Page does not load**: check that the terminal says the app is running, and that you use the same port in the address.
 
-Measured FPS (EMA, `FPS_SMOOTHING_ALPHA = 0.1`) is logged every
-`FPS_LOG_INTERVAL_SECONDS` (5 s), with a `WARNING` to stderr whenever it's under
-`TARGET_FPS_WARN_THRESHOLD` (20). A per-session `avg / min / max` summary prints
-on exit. If the average is under target, drop `CAPTURE_WIDTH/HEIGHT`.
+## Good to know
 
-### Layout
-
-The icon grid uses the widest column count the frame allows, then scales
-**icons + spacing together** to fit the height between the HUD and the drop-zone
-band. Any file count lays out with no overlap, nothing off-screen, and nothing
-drawn over the drop zones — icons just get smaller as the folder grows.
-
-## Milestones
-
-- [x] **M1** — webcam feed + 21-point hand skeleton overlay, un-mirrored
-- [x] **M2** — pinch detection + hysteresis + EMA smoothing, on-screen state indicator
-- [x] **M3** — file icons from a real folder (visualization only)
-- [x] **M4** — drag (screen position only, no filesystem writes)
-- [x] **M5** — real file operations through the staged-action safety layer
-- [x] **M6** — two-hand resize
-- [x] **M7** — polish: grid scales to any file count, FPS logged + summarised, gesture constants tuned & documented above
-
-**v0.1 complete.**
-
-## Phase 2 (out of scope for v0.1)
-
-AR / 3D / WebXR spatial interface.
+- Everything runs on your computer. The server only listens on your own machine.
+- The hand tracking library (Google MediaPipe) may send anonymous usage stats to Google when you are online. Hand tracking itself works offline.
+- See `LICENSE.txt` for the license and the third party notice.
